@@ -33,7 +33,9 @@ class HfModelFilter(BaseModel):
                 return False
 
         # convert None to an empty set so it's easier to work with
-        model_card_data_tags = set(model_card_data.tags) if model_card_data.tags is not None else set()
+        model_card_data_tags = (
+            {tag.lower() for tag in model_card_data.tags} if model_card_data.tags is not None else set()
+        )
         if self.library_name is not None:
             # Handle both 'library_name' (correct) and 'library' (legacy/incorrect) fields
             model_library = model_card_data.library_name or getattr(model_card_data, "library", None)
@@ -47,7 +49,7 @@ class HfModelFilter(BaseModel):
         ):
             logger.debug(f"Model ID '{model_id}' does not match filter task '{self.task}': {model_card_data.to_dict()}")
             return False
-        if self.tags is not None and not self.tags.issubset(model_card_data_tags):
+        if self.tags is not None and not {tag.lower() for tag in self.tags}.issubset(model_card_data_tags):
             logger.debug(f"Model ID '{model_id}' does not match filter tags '{self.tags}': {model_card_data.to_dict()}")
             return False
         return True

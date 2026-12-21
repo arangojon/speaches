@@ -17,7 +17,7 @@ from speaches.api_types import (
 )
 from speaches.audio import Audio, stream_audio_as_formatted_bytes
 from speaches.dependencies import ExecutorRegistryDependency
-from speaches.executors.shared.handler_protocol import SpeechRequest
+from speaches.executors.shared.handler_protocol import SpeechRequest, VoiceConversionRequest
 from speaches.model_aliases import ModelId
 from speaches.routers.utils import find_executor_for_model_or_raise, get_model_card_data_or_raise
 from speaches.text_utils import format_as_sse, strip_emojis, strip_markdown_emphasis
@@ -63,6 +63,18 @@ class CreateSpeechRequestBody(BaseModel):
     """The format to stream the audio in. Supported formats are sse and audio"""
     sample_rate: int | None = Field(None, ge=MIN_SPEECH_SAMPLE_RATE, le=MAX_SPEECH_SAMPLE_RATE)
     """Desired sample rate to convert the generated audio to. If not provided, the model's default sample rate will be used."""
+    rvc_model: ModelId | None = None
+    """Optional RVC voice conversion model ID. When provided, the generated speech is converted with the selected RVC model."""
+    rvc_pitch: int = 0
+    """Pitch shift in semitones applied when converting the generated speech with an RVC model."""
+    rvc_index_rate: float = Field(0.5, ge=0.0, le=1.0)
+    """Feature retrieval ratio for RVC voice conversion."""
+    rvc_filter_radius: int = Field(3, ge=0, le=7)
+    """Median filtering radius for pitch estimation in RVC voice conversion."""
+    rvc_rms_mix_rate: float = Field(0.25, ge=0.0, le=1.0)
+    """Volume envelope mix rate for RVC voice conversion."""
+    rvc_protect: float = Field(0.33, ge=0.0, le=1.0)
+    """Voiceless consonant protection amount for RVC voice conversion."""
 
 
 def audio_gen_to_speech_audio_events(
@@ -100,9 +112,39 @@ def synthesize(
         speed=body.speed,
     )
     try:
-        audio_generator = executor.model_manager.handle_speech_request(
+        tts_audio_generator = executor.model_manager.handle_speech_request(
             speech_request,
         )
+        audio_generator: Generator[Audio] = tts_audio_generator
+        if body.rvc_model is not None:
+            rvc_executor = executor_registry.voice_conversion[0]
+            rvc_model = body.rvc_model
+            try:
+                rvc_executor.model_registry.get_model_files(rvc_model)
+            except (FileNotFoundError, ValueError) as e:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"RVC model '{rvc_model}' is not installed locally. Download it using `POST /v1/models/{rvc_model}`.",
+                ) from e
+
+            def convert_with_rvc() -> Generator[Audio]:
+                audios = list(tts_audio_generator)
+                if not audios:
+                    return
+                combined_audio = Audio.concatenate(audios)
+                conversion_request = VoiceConversionRequest(
+                    model=rvc_model,
+                    audio=combined_audio,
+                    pitch=body.rvc_pitch,
+                    index_rate=body.rvc_index_rate,
+                    filter_radius=body.rvc_filter_radius,
+                    rms_mix_rate=body.rvc_rms_mix_rate,
+                    protect=body.rvc_protect,
+                )
+                yield rvc_executor.model_manager.handle_voice_conversion_request(conversion_request)
+
+            audio_generator = convert_with_rvc()
+
         if body.stream_format == "sse":
             return StreamingResponse(
                 speech_audio_events_to_sse(audio_gen_to_speech_audio_events(audio_generator)),

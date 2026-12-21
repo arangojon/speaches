@@ -10,6 +10,7 @@ from speaches.executors.pyannote_diarization import (
     PyannoteDiarizationModelRegistry,
     pyannote_diarization_model_registry,
 )
+from speaches.executors.rvc import RVCModelManager, RVCModelRegistry, rvc_model_registry
 from speaches.executors.silero_vad_v5 import SileroVADModelRegistry
 from speaches.executors.wespeaker_speaker_embedding import WespeakerSpeakerEmbeddingModelRegistry
 from speaches.executors.whisper import WhisperModelRegistry
@@ -55,6 +56,12 @@ class ExecutorRegistry:
             model_registry=kokoro_model_registry,
             task="text-to-speech",
         )
+        self._rvc_executor = Executor[RVCModelManager, RVCModelRegistry](
+            name="rvc",
+            model_manager=RVCModelManager(config.rvc_model_ttl),
+            model_registry=rvc_model_registry,
+            task="voice-conversion",
+        )
         self._wespeaker_speaker_embedding_executor = Executor[
             WespeakerSpeakerEmbeddingModelManager, WespeakerSpeakerEmbeddingModelRegistry
         ](
@@ -91,6 +98,10 @@ class ExecutorRegistry:
         return (self._piper_executor, self._kokoro_executor)
 
     @property
+    def voice_conversion(self):  # noqa: ANN201
+        return (self._rvc_executor,)
+
+    @property
     def speaker_embedding(self):  # noqa: ANN201
         return (self._wespeaker_speaker_embedding_executor,)
 
@@ -108,6 +119,7 @@ class ExecutorRegistry:
             self._parakeet_executor,
             self._piper_executor,
             self._kokoro_executor,
+            self._rvc_executor,
             self._wespeaker_speaker_embedding_executor,
             self._pyannote_diarization_executor,
             self._vad_executor,

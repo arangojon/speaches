@@ -62,6 +62,13 @@ class Config(BaseSettings):
     0: Unload the model immediately after usage.
     """
 
+    rvc_model_ttl: int = Field(default=300, ge=-1)
+    """
+    Time in seconds until a voice conversion (RVC) model is unloaded after last usage.
+    -1: Never unload the model.
+    0: Unload the model immediately after usage.
+    """
+
     vad_model_ttl: int = Field(default=-1, ge=-1)
     """
     Time in seconds until a voice activation detection (VAD) model is unloaded after last usage.

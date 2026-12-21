@@ -56,6 +56,9 @@ from speaches.routers.stt import (
 from speaches.routers.vad import (
     router as vad_router,
 )
+from speaches.routers.voice_conversion import (
+    router as voice_conversion_router,
+)
 from speaches.utils import APIProxyError
 
 if TYPE_CHECKING:
@@ -67,6 +70,7 @@ TAGS_METADATA = [
     {"name": "automatic-speech-recognition"},
     {"name": "speech-to-text"},
     {"name": "speaker-embedding"},
+    {"name": "voice-conversion"},
     {"name": "realtime"},
     {"name": "models"},
     {"name": "diagnostic"},
@@ -171,6 +175,7 @@ def create_app() -> FastAPI:
     app.include_router(speech_embedding_router, dependencies=http_dependencies)
     app.include_router(vad_router, dependencies=http_dependencies)
     app.include_router(diarization_router, dependencies=http_dependencies)
+    app.include_router(voice_conversion_router, dependencies=http_dependencies)
 
     # WebSocket router WITHOUT authentication (handles its own)
     app.include_router(realtime_ws_router)

@@ -8,6 +8,7 @@ ModelTask = Literal[
     "speaker-embedding",
     "voice-activity-detection",
     "speaker-diarization",
+    "voice-conversion",
 ]
 
 # https://platform.openai.com/docs/api-reference/audio/createSpeech#audio-createspeech-response_format

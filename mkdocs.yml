@@ -46,6 +46,7 @@ nav:
       - Model Discovery: usage/model-discovery.md
       - Speech-to-Text: usage/speech-to-text.md
       - Text-to-Speech: usage/text-to-speech.md
+      - Voice Conversion: usage/voice-conversion.md
       - Voice Chat: usage/voice-chat.md
       - Realtime API: usage/realtime-api.md
       - VAD: usage/vad.md

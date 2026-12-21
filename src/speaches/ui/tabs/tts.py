@@ -30,6 +30,12 @@ def create_tts_tab(config: Config, api_key_input: gr.Textbox) -> None:
         voices = data["voices"]
         return gr.Dropdown(choices=[voice["name"] for voice in voices], label="Voice")
 
+    async def update_rvc_model_dropdown(api_key: str, request: gr.Request) -> gr.Dropdown:
+        openai_client = openai_client_from_gradio_req(request, config, api_key or None)
+        models = (await openai_client.models.list(extra_query={"task": "voice-conversion"})).data
+        model_ids: list[str] = [model.id for model in models]
+        return gr.Dropdown(choices=["", *model_ids], label="RVC Model")
+
     async def handle_audio_speech(
         text: str,
         model: str,
@@ -37,17 +43,23 @@ def create_tts_tab(config: Config, api_key_input: gr.Textbox) -> None:
         response_format: str,
         speed: float,
         sample_rate: int | None,
+        rvc_model: str | None,
+        rvc_pitch: int,
         api_key: str,
         request: gr.Request,
     ) -> Path:
         openai_client = openai_client_from_gradio_req(request, config, api_key or None)
+        extra_body: dict[str, object] = {"sample_rate": sample_rate}
+        if rvc_model:
+            extra_body["rvc_model"] = rvc_model
+            extra_body["rvc_pitch"] = rvc_pitch
         res = await openai_client.audio.speech.create(
             input=text,
             model=model,
             voice=voice,
             response_format=response_format,  # pyrefly: ignore[bad-argument-type]
             speed=speed,
-            extra_body={"sample_rate": sample_rate},
+            extra_body=extra_body,
         )
         audio_bytes = res.response.read()
         with NamedTemporaryFile(suffix=f".{response_format}", delete=False) as file:
@@ -81,6 +93,12 @@ Default: None (No resampling)
 """,
             value=lambda: None,
         )
+        rvc_model_dropdown = gr.Dropdown(
+            choices=[],
+            label="RVC Model (Optional)",
+            info="Select an RVC model to automatically apply voice conversion to the generated speech.",
+        )
+        rvc_pitch_slider = gr.Slider(minimum=-24, maximum=24, step=1, label="RVC Pitch (semitones)", value=0)
         button = gr.Button("Generate Speech")
         output = gr.Audio(type="filepath")
         button.click(
@@ -92,6 +110,8 @@ Default: None (No resampling)
                 response_fromat_dropdown,
                 speed_slider,
                 sample_rate_slider,
+                rvc_model_dropdown,
+                rvc_pitch_slider,
                 api_key_input,
             ],
             output,
@@ -103,3 +123,4 @@ Default: None (No resampling)
             inputs=[stt_model_dropdown, api_key_input],
             outputs=[voice_dropdown],
         )
+        tab.select(update_rvc_model_dropdown, inputs=[api_key_input], outputs=rvc_model_dropdown)

@@ -123,6 +123,10 @@ EOF
 
     See [OpenAI libraries](https://platform.openai.com/docs/libraries)
 
+## Voice conversion with RVC
+
+The `/v1/audio/speech` endpoint accepts an optional `rvc_model` parameter. When set, the generated speech is automatically converted with the selected RVC model before being returned. Use `rvc_pitch`, `rvc_index_rate`, `rvc_filter_radius`, `rvc_rms_mix_rate`, and `rvc_protect` to tune the conversion. See [Voice Conversion](voice-conversion.md) for details.
+
 ## Limitations
 
 - `response_format`: `opus` and `aac` are not supported

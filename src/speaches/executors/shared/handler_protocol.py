@@ -42,6 +42,25 @@ class SpeechHandler(Protocol):
     def handle_speech_request(self, request: SpeechRequest, **kwargs) -> SpeechResponse: ...
 
 
+class VoiceConversionRequest(BaseModel):
+    model: str
+    audio: Audio
+    pitch: int = 0
+    index_rate: float = 0.5
+    filter_radius: int = 3
+    rms_mix_rate: float = 0.25
+    protect: float = 0.33
+
+    model_config = ConfigDict(arbitrary_types_allowed=True)
+
+
+VoiceConversionResponse = Audio
+
+
+class VoiceConversionHandler(Protocol):
+    def handle_voice_conversion_request(self, request: VoiceConversionRequest, **kwargs) -> VoiceConversionResponse: ...
+
+
 class VadRequest(BaseModel):
     audio: Audio
     vad_options: VadOptions
