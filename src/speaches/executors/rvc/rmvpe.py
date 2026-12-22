@@ -1,14 +1,11 @@
 from __future__ import annotations
 
-import logging
 from typing import cast
 
 import numpy as np
 import torch
 from torch import nn
 from torch.nn import functional
-
-logger = logging.getLogger(__name__)
 
 N_MELS = 128
 N_CLASS = 360
@@ -35,7 +32,7 @@ def _htk_mel_filterbank(
         right = hz_points[i + 1]
         lower = (bin_freqs - left) / max(center - left, 1e-9)
         upper = (right - bin_freqs) / max(right - center, 1e-9)
-        filters[i - 1] = np.maximum(0.0, np.minimum(lower, upper)).astype(np.float32)
+        filters[i - 1] = np.maximum(0.0, np.minimum(lower, upper)) * (2.0 / (right - left))
     return filters
 
 
@@ -296,11 +293,7 @@ class MelSpectrogram(nn.Module):
 class RMVPE:
     def __init__(self, model_path: str, device: str = "cpu") -> None:
         model = E2E(4, 1, (2, 2))
-        try:
-            checkpoint = torch.load(model_path, map_location="cpu", weights_only=True)
-        except Exception:  # noqa: BLE001
-            logger.warning("Falling back to torch.load with weights_only=False for RMVPE checkpoint")
-            checkpoint = torch.load(model_path, map_location="cpu", weights_only=False)
+        checkpoint = torch.load(model_path, map_location="cpu", weights_only=True)
         model.load_state_dict(checkpoint)
         model.eval()
         self.model = model.to(device)

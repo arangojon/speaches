@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from hashlib import sha256
 import logging
 import math
 import threading
@@ -51,14 +52,15 @@ def _remap_weight_norm_keys(state_dict: dict[str, torch.Tensor]) -> dict[str, to
 
 
 class RVCVoiceModel:
-    def __init__(self, model_path: Path, index_path: Path | None, device: str) -> None:
+    def __init__(
+        self, model_path: Path, index_path: Path | None, device: str, trusted_index_sha256: set[str]
+    ) -> None:
         self.model_path = model_path
         self.device = device
         try:
-            checkpoint = torch.load(model_path, map_location="cpu", weights_only=False)
-        except Exception:
-            logger.exception(f"Failed to load RVC checkpoint from {model_path}")
-            raise
+            checkpoint = torch.load(model_path, map_location="cpu", weights_only=True)
+        except Exception as e:
+            raise ValueError(f"Unable to load RVC checkpoint '{model_path.name}' with restricted deserialization.") from e
         if not isinstance(checkpoint, dict) or "weight" not in checkpoint or "config" not in checkpoint:
             raise ValueError(f"Invalid RVC model checkpoint: {model_path}")
 
@@ -93,17 +95,24 @@ class RVCVoiceModel:
 
         self.index = None
         self.big_npy: np.typing.NDArray[np.float32] | None = None
-        if index_path is not None and index_path.exists():
-            self._load_index(index_path)
+        if index_path is not None and trusted_index_sha256:
+            self._load_index(index_path, trusted_index_sha256)
 
-    def _load_index(self, index_path: Path) -> None:
+    def _load_index(self, index_path: Path, trusted_index_sha256: set[str]) -> None:
         try:
             import faiss
         except ImportError:
             logger.warning("faiss is not installed, skipping RVC index loading")
             return
         try:
-            index = faiss.read_index(str(index_path))
+            index_data = index_path.read_bytes()
+            if sha256(index_data).hexdigest() not in trusted_index_sha256:
+                logger.warning("Skipping untrusted RVC index '%s'", index_path)
+                return
+            index = faiss.deserialize_index(np.frombuffer(index_data, dtype=np.uint8))
+            if index.d != 768 or index.ntotal == 0:
+                logger.warning("Skipping empty or incompatible RVC index '%s'", index_path)
+                return
             self.index = index
             self.big_npy = index.reconstruct_n(0, index.ntotal).astype(np.float32)
         except Exception:
@@ -300,14 +309,16 @@ class RVCPipeline:
 
             if self.model.index is not None and self.model.big_npy is not None and index_rate != 0:
                 npy = feats[0].cpu().numpy().astype(np.float32)
-                score, ix = self.model.index.search(npy, k=8)
+                score, ix = self.model.index.search(npy, k=min(8, self.model.index.ntotal))
                 score = np.maximum(score, 1e-6)
-                weight = np.square(1 / score)
-                npy = np.sum(
-                    self.model.big_npy[ix] * np.expand_dims(weight / weight.sum(axis=1, keepdims=True), axis=2),
-                    axis=1,
-                ).astype(np.float32)
-                feats = torch.from_numpy(npy).unsqueeze(0).to(self.device) * index_rate + (1 - index_rate) * feats
+                weight = np.where(ix >= 0, np.square(1 / score), 0)
+                weight_sum = weight.sum(axis=1, keepdims=True)
+                normalized_weight = weight / np.where(weight_sum > 0, weight_sum, 1)
+                neighbors = self.model.big_npy[np.maximum(ix, 0)]
+                npy = np.sum(neighbors * normalized_weight[:, :, None], axis=1).astype(np.float32)
+                retrieved = torch.from_numpy(npy).unsqueeze(0).to(self.device)
+                has_neighbors = torch.from_numpy(weight_sum > 0).unsqueeze(0).to(self.device)
+                feats = torch.where(has_neighbors, retrieved * index_rate + (1 - index_rate) * feats, feats)
 
             feats = functional.interpolate(feats.permute(0, 2, 1), scale_factor=2).permute(0, 2, 1)
             if feats0 is not None:
@@ -359,13 +370,11 @@ class RVCPipeline:
         rms_mix_rate: float = 0.25,
         protect: float = 0.33,
     ) -> np.typing.NDArray[np.float32]:
-        if len(audio) == 0:
-            return np.array([], dtype=np.float32)
+        if len(audio) < 400:
+            raise ValueError("RVC requires at least 25 ms of input audio.")
         if audio.dtype != np.float32:
             audio = audio.astype(np.float32)
         audio = signal.filtfilt(self.bh, self.ah, audio)
-        if len(audio) < 320:
-            return audio.astype(np.float32)
 
         audio_max = np.abs(audio).max() / 0.95
         if audio_max > 1:
@@ -418,9 +427,9 @@ class RVCPipeline:
                 converted = self._voice_conversion(segment_audio, pitch_seg, pitchf_seg, index_rate, protect)
                 audio_opt.append(converted[self.t_pad_tgt : -self.t_pad_tgt])
 
-        if not audio_opt:
-            return np.array([], dtype=np.float32)
         audio_output = np.concatenate(audio_opt)
+        if audio_output.size == 0:
+            raise ValueError("RVC produced no audio from the input.")
         if rms_mix_rate != 1:
             audio_output = _change_rms(audio, self.sample_rate, audio_output, self.model.tgt_sr, rms_mix_rate)
         audio_max = np.abs(audio_output).max() / 0.99

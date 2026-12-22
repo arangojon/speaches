@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from glob import escape
 import logging
 from pathlib import Path
+import re
 from typing import TYPE_CHECKING, Any
 
 import huggingface_hub
@@ -30,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 TASK_NAME_TAG = "voice-conversion"
 TAGS = {"rvc"}
+RVC_INDEX_NAME = re.compile(r"added_.+_nprobe_\d+_(.+)_v2", re.IGNORECASE)
 
 hf_model_filter = HfModelFilter(tags=TAGS)
 
@@ -59,7 +62,9 @@ def _is_rvc_repo(repo_id: str, model_card_data: huggingface_hub.ModelCardData | 
 
 def _parse_model_id(model_id: str) -> tuple[str, str | None]:
     parts = model_id.split("/")
-    if len(parts) < 2:
+    if len(parts) < 2 or any(
+        not part or part.endswith((".", " ")) or "\\" in part or ":" in part for part in parts
+    ):
         raise ValueError(f"Invalid RVC model ID '{model_id}'. Expected 'owner/repo/path/to/model'.")
     repo_id = "/".join(parts[:2])
     if len(parts) == 2:
@@ -137,7 +142,7 @@ class RVCModelRegistry(ModelRegistry):
     def _find_pth_file(self, snapshot: Path, relative_path: str | None, model_id: str) -> Path:
         if relative_path is not None:
             pth_file = snapshot / relative_path
-            if pth_file.exists():
+            if pth_file.is_file():
                 return pth_file
             raise FileNotFoundError(f"RVC model file '{relative_path}' not found in repository")
         pth_files = sorted(snapshot.rglob("*.pth"))
@@ -145,35 +150,25 @@ class RVCModelRegistry(ModelRegistry):
             return pth_files[0]
         if not pth_files:
             raise FileNotFoundError(f"No .pth files found for RVC model '{model_id}'")
-        available = ", ".join(
-            f"{model_id.rsplit('/', 1)[0]}/{p.relative_to(snapshot).with_suffix('').as_posix()}" for p in pth_files[:10]
-        )
+        available = ", ".join(f"{model_id}/{p.relative_to(snapshot).with_suffix('').as_posix()}" for p in pth_files[:10])
         raise ValueError(f"Multiple RVC models found in repository. Use one of: {available}")
 
-    def _find_index_file(self, snapshot: Path, pth_file: Path) -> Path | None:
-        index_files = sorted(snapshot.rglob("*.index"))
-        if not index_files:
-            return None
-        same_dir = [index for index in index_files if index.parent == pth_file.parent]
-        if same_dir:
-            stem = pth_file.stem.lower()
-            for index in same_dir:
-                if stem in index.stem.lower() or index.stem.lower() in stem:
-                    return index
-            return same_dir[0]
-        stem = pth_file.stem.lower()
-        for index in index_files:
-            if stem in index.stem.lower():
-                return index
-        if len(index_files) == 1:
-            return index_files[0]
-        return index_files[0]
+    def _find_index_file(self, pth_file: Path) -> Path | None:
+        exact_index = pth_file.with_suffix(".index")
+        if exact_index.is_file():
+            return exact_index
+        matches = []
+        for index in pth_file.parent.glob("added_*.index"):
+            match = RVC_INDEX_NAME.fullmatch(index.stem)
+            if match is not None and match[1].casefold() == pth_file.stem.casefold() and index.is_file():
+                matches.append(index)
+        return matches[0] if len(matches) == 1 else None
 
     def get_model_files(self, model_id: str) -> RVCModelFiles:
         repo_id, relative_path = _parse_model_id(model_id)
         snapshot = _latest_snapshot_dir(repo_id)
         pth_file = self._find_pth_file(snapshot, relative_path, model_id)
-        index_file = self._find_index_file(snapshot, pth_file)
+        index_file = self._find_index_file(pth_file)
         return RVCModelFiles(model=pth_file, index=index_file)
 
     def download_model_files(self, model_id: str) -> None:
@@ -182,26 +177,33 @@ class RVCModelRegistry(ModelRegistry):
             allow_patterns = ["*.pth", "*.index", "README.md", ".gitattributes"]
         else:
             parent = Path(relative_path).parent.as_posix()
-            allow_patterns = [relative_path, "README.md", ".gitattributes"]
+            allow_patterns = [escape(relative_path), "README.md", ".gitattributes"]
             if parent == ".":
                 allow_patterns.append("*.index")
             else:
-                allow_patterns.append(f"{parent}/*.index")
-        huggingface_hub.snapshot_download(repo_id=repo_id, repo_type="model", allow_patterns=allow_patterns)
+                allow_patterns.append(f"{escape(parent)}/*.index")
+        snapshot = Path(
+            huggingface_hub.snapshot_download(repo_id=repo_id, repo_type="model", allow_patterns=allow_patterns)
+        )
+        try:
+            self._find_pth_file(snapshot, relative_path, model_id)
+        except FileNotFoundError as e:
+            raise ValueError(str(e)) from e
 
 
 rvc_model_registry = RVCModelRegistry(hf_model_filter=hf_model_filter)
 
 
 class RVCModelManager(BaseModelManager[RVCVoiceModel]):
-    def __init__(self, ttl: int) -> None:
+    def __init__(self, ttl: int, trusted_index_sha256: set[str]) -> None:
         super().__init__(ttl)
+        self.trusted_index_sha256 = {digest.lower() for digest in trusted_index_sha256}
 
     def _load_fn(self, model_id: str) -> RVCVoiceModel:
         model_files = rvc_model_registry.get_model_files(model_id)
         device = get_device()
         logger.info(f"Loading RVC model '{model_id}' on {device}")
-        return RVCVoiceModel(model_files.model, model_files.index, device)
+        return RVCVoiceModel(model_files.model, model_files.index, device, self.trusted_index_sha256)
 
     @traced()
     def handle_voice_conversion_request(

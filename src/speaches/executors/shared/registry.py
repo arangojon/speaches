@@ -58,7 +58,7 @@ class ExecutorRegistry:
         )
         self._rvc_executor = Executor[RVCModelManager, RVCModelRegistry](
             name="rvc",
-            model_manager=RVCModelManager(config.rvc_model_ttl),
+            model_manager=RVCModelManager(config.rvc_model_ttl, config.rvc_trusted_index_sha256),
             model_registry=rvc_model_registry,
             task="voice-conversion",
         )
@@ -126,7 +126,11 @@ class ExecutorRegistry:
         )
 
     def download_model_by_id(self, model_id: str) -> bool:
+        if model_id.count("/") >= 2:
+            return self._rvc_executor.model_registry.download_model_files_if_not_exist(model_id)
         for executor in self.all_executors():
+            if executor is self._rvc_executor:
+                continue
             if model_id in [model.id for model in executor.model_registry.list_remote_models()]:
                 return executor.model_registry.download_model_files_if_not_exist(model_id)
         raise ValueError(f"Model '{model_id}' not found")

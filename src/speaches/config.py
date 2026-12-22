@@ -69,6 +69,9 @@ class Config(BaseSettings):
     0: Unload the model immediately after usage.
     """
 
+    rvc_trusted_index_sha256: set[str] = Field(default_factory=set)
+    """SHA-256 digests of trusted FAISS indexes permitted for RVC feature retrieval."""
+
     vad_model_ttl: int = Field(default=-1, ge=-1)
     """
     Time in seconds until a voice activation detection (VAD) model is unloaded after last usage.

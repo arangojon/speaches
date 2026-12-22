@@ -48,7 +48,10 @@ def convert_voice(
         rms_mix_rate=rms_mix_rate,
         protect=protect,
     )
-    converted_audio = rvc_executor.model_manager.handle_voice_conversion_request(conversion_request)
+    try:
+        converted_audio = rvc_executor.model_manager.handle_voice_conversion_request(conversion_request)
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
     return StreamingResponse(
         stream_audio_as_formatted_bytes(
             (audio_chunk for audio_chunk in [converted_audio]),

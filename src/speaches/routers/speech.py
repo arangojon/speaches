@@ -65,7 +65,7 @@ class CreateSpeechRequestBody(BaseModel):
     """Desired sample rate to convert the generated audio to. If not provided, the model's default sample rate will be used."""
     rvc_model: ModelId | None = None
     """Optional RVC voice conversion model ID. When provided, the generated speech is converted with the selected RVC model."""
-    rvc_pitch: int = 0
+    rvc_pitch: int = Field(0, ge=-24, le=24)
     """Pitch shift in semitones applied when converting the generated speech with an RVC model."""
     rvc_index_rate: float = Field(0.5, ge=0.0, le=1.0)
     """Feature retrieval ratio for RVC voice conversion."""
@@ -127,10 +127,8 @@ def synthesize(
                     detail=f"RVC model '{rvc_model}' is not installed locally. Download it using `POST /v1/models/{rvc_model}`.",
                 ) from e
 
-            def convert_with_rvc() -> Generator[Audio]:
-                audios = list(tts_audio_generator)
-                if not audios:
-                    return
+            audios = list(tts_audio_generator)
+            if audios:
                 combined_audio = Audio.concatenate(audios)
                 conversion_request = VoiceConversionRequest(
                     model=rvc_model,
@@ -141,9 +139,13 @@ def synthesize(
                     rms_mix_rate=body.rvc_rms_mix_rate,
                     protect=body.rvc_protect,
                 )
-                yield rvc_executor.model_manager.handle_voice_conversion_request(conversion_request)
-
-            audio_generator = convert_with_rvc()
+                try:
+                    converted_audio = rvc_executor.model_manager.handle_voice_conversion_request(conversion_request)
+                except ValueError as e:
+                    raise HTTPException(status_code=422, detail=str(e)) from e
+                audio_generator = (audio for audio in (converted_audio,))
+            else:
+                audio_generator = (audio for audio in audios)
 
         if body.stream_format == "sse":
             return StreamingResponse(

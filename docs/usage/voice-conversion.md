@@ -1,6 +1,8 @@
 # Voice Conversion (RVC)
 
-`speaches` supports RVC v2 voice conversion models stored on the Hugging Face Hub. Each model is identified by the repository and the path to its `.pth` file without the extension, for example `kevinwang676/RVC-models/syz`. An optional `.index` file next to the `.pth` file is loaded automatically.
+`speaches` supports RVC v2 voice conversion models stored on the Hugging Face Hub. Each model is identified by the repository and the path to its `.pth` file without the extension, for example `kevinwang676/RVC-models/syz`. The registry lists candidate checkpoints. The server checks the version when it loads the checkpoint, and explicit model IDs can be downloaded even when absent from the registry.
+
+Feature retrieval uses a matching `.index` file in the same directory as the checkpoint. To enable it, set `RVC_TRUSTED_INDEX_SHA256` to a JSON array containing the SHA-256 digests of indexes you trust. Conversion runs without feature retrieval when no approved index is available.
 
 ## Download an RVC model
 

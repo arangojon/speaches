@@ -4,7 +4,7 @@ from fastapi import (
     Response,
 )
 from fastapi.responses import JSONResponse
-from huggingface_hub.errors import GatedRepoError
+from huggingface_hub.errors import GatedRepoError, RepositoryNotFoundError
 from pydantic import BaseModel
 
 from speaches.api_types import (
@@ -94,7 +94,7 @@ def download_remote_model(executor_registry: ExecutorRegistryDependency, model_i
             status_code=401,
             detail=f"Model '{model_id}' is a gated repository and requires authentication. Set the HF_TOKEN environment variable to a valid Hugging Face token with access to this model.",
         ) from error
-    except ValueError as error:
+    except (RepositoryNotFoundError, ValueError) as error:
         raise HTTPException(status_code=404, detail=f"Model '{model_id}' not found") from error
 
 
